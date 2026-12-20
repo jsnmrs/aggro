@@ -49,12 +49,12 @@
     "phpcs": "phpcs --standard=phpcs.xml -v --colors",
     "phpcbf": "phpcbf --standard=phpcs.xml -v --colors --runtime-set installed_paths $($COMPOSER_BINARY config vendor-dir)/drupal/coder/coder_sniffer,$($COMPOSER_BINARY config vendor-dir)/sirbrillig/phpcs-variable-analysis,$($COMPOSER_BINARY config vendor-dir)/slevomat/coding-standard",
     "phpmd": [
-      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd app/Controllers ansi phpmd.xml",
-      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd app/Helpers ansi phpmd.xml",
-      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd app/Models ansi phpmd.xml",
-      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd app/Repositories ansi phpmd.xml",
-      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd app/Services ansi phpmd.xml",
-      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd app/Views ansi phpmd.xml --exclude app/Views/errors*"
+      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd analyze app/Controllers --format ansi --ruleset phpmd.xml",
+      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd analyze app/Helpers --format ansi --ruleset phpmd.xml",
+      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd analyze app/Models --format ansi --ruleset phpmd.xml",
+      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd analyze app/Repositories --format ansi --ruleset phpmd.xml",
+      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd analyze app/Services --format ansi --ruleset phpmd.xml",
+      "php -d error_reporting='E_ALL & ~E_DEPRECATED' vendor/bin/phpmd analyze app/Views --format ansi --ruleset phpmd.xml --exclude app/Views/errors*"
     ],
     "phpfix": [
       "vendor/bin/php-cs-fixer fix --verbose"
