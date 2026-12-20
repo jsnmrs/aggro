@@ -24,6 +24,17 @@ installed_version() {
   jq -r --arg pkg "$PACKAGE" '.packages[] | select(.name == $pkg) | .version' composer.lock
 }
 
+vendor_version() {
+  jq -r --arg pkg "$PACKAGE" '.packages[] | select(.name == $pkg) | .version' vendor/composer/installed.json
+}
+
+# Print a heading and an indented file list, or nothing when the list is empty
+report() {
+  [ -n "$2" ] || return 0
+  echo "$1:"
+  printf '%s' "$2" | sed 's/^/  /'
+}
+
 CHECK_ONLY=false
 TARGET=""
 for ARG in "$@"; do
@@ -35,7 +46,7 @@ for ARG in "$@"; do
 done
 
 banner "Checking prerequisites..."
-for TOOL in gh jq composer curl; do
+for TOOL in gh jq curl; do
   command -v "$TOOL" > /dev/null 2>&1 || fail "$TOOL is required on the host."
 done
 [ -z "$(git status --porcelain)" ] || fail "The working tree is not clean. Commit or stash your changes first."
@@ -71,8 +82,8 @@ echo "Compare:       https://github.com/${PACKAGE}/compare/${CURRENT}...${TARGET
 banner "Checking skeleton files (app/, public/, env, spark) for changes..."
 CHANGED=$(gh api "repos/${PACKAGE}/compare/${CURRENT}...${TARGET}" --paginate --jq '.files[].filename') \
   || fail "GitHub compare failed for ${CURRENT}...${TARGET}. Does the tag exist?"
-# grep exits 1 when every changed file is under system/, which is the expected empty result
-SKELETON=$(printf '%s\n' "$CHANGED" | grep -v '^system/' | grep -v '^$' || true)
+# grep exits 1 when no changed file is a skeleton file, which is the expected empty result
+SKELETON=$(printf '%s\n' "$CHANGED" | grep -E '^(app/|public/|env$|spark$)' || true)
 if [ -n "$SKELETON" ]; then
   echo "$SKELETON"
 else
@@ -85,38 +96,74 @@ if [ "$CHECK_ONLY" = true ]; then
 fi
 
 if [ -n "$SKELETON" ]; then
-  banner "Patching skeleton files with tatter/patches..."
-  # The patcher runs on the host: public/thumbs is a DDEV bind mount, so its
-  # rm -rf public/ fails inside the container
-  if vendor/bin/patch -v "$TARGET"; then
-    git checkout "$BASE"
-    git merge --ff-only tatter/patches
-    git branch -D tatter/patches
-    git show --stat HEAD
-    echo "Review the skeleton commit above. Drop it with: git reset --hard HEAD~1"
-  else
-    cat >&2 <<RECOVERY
-
-The patcher stopped before finishing. Your branch ($BASE) is untouched.
-If it reported conflicts, resolve the markers and run: git cherry-pick --continue
-Otherwise recover with:
-
-  git checkout -f $BASE
-  git clean -fd
-  git branch -D tatter/scratch tatter/patches
-  ddev composer install
-
-RECOVERY
-    exit 1
-  fi
-else
-  echo "Skipping tatter/patches: no skeleton files changed between $CURRENT and $TARGET."
+  banner "Saving the $CURRENT skeleton files..."
+  # The copies in vendor/ are the merge base, so vendor/ has to match composer.lock
+  [ "$(vendor_version)" = "$CURRENT" ] || fail "vendor/ is not on $CURRENT. Run ddev composer install first."
+  VANILLA_OLD=$(mktemp -d)
+  trap 'rm -rf "$VANILLA_OLD"' EXIT
+  while IFS= read -r FILE; do
+    if [ -f "vendor/$PACKAGE/$FILE" ]; then
+      mkdir -p "$VANILLA_OLD/$(dirname "$FILE")"
+      cp "vendor/$PACKAGE/$FILE" "$VANILLA_OLD/$FILE"
+    fi
+  done <<< "$SKELETON"
+  echo "Saved to $VANILLA_OLD"
 fi
 
 banner "Updating $PACKAGE in the container..."
 ddev composer update "$PACKAGE"
 INSTALLED=$(installed_version)
 [ "$INSTALLED" = "$TARGET" ] || fail "composer.lock is on $INSTALLED, not $TARGET. Check the $PACKAGE constraint in composer.json."
+
+if [ -n "$SKELETON" ]; then
+  banner "Merging skeleton file changes..."
+  ADDED=""
+  UPDATED=""
+  MERGED=""
+  SKIPPED=""
+  REMOVED=""
+  CONFLICTS=""
+  MANUAL=""
+  while IFS= read -r FILE; do
+    OLD="$VANILLA_OLD/$FILE"
+    NEW="vendor/$PACKAGE/$FILE"
+    if [ ! -f "$NEW" ]; then
+      REMOVED+="$FILE"$'\n'
+    elif [ ! -f "$FILE" ] && [ ! -f "$OLD" ]; then
+      mkdir -p "$(dirname "$FILE")"
+      cp "$NEW" "$FILE"
+      ADDED+="$FILE"$'\n'
+    elif [ ! -f "$FILE" ]; then
+      SKIPPED+="$FILE"$'\n'
+    elif [ ! -f "$OLD" ]; then
+      MANUAL+="$FILE"$'\n'
+    elif cmp -s "$FILE" "$OLD"; then
+      cp "$NEW" "$FILE"
+      UPDATED+="$FILE"$'\n'
+    else
+      # git merge-file exits with the number of conflicts, or above 127 on an error
+      STATUS=0
+      git merge-file -L "$FILE" -L "vanilla $CURRENT" -L "vanilla $TARGET" "$FILE" "$OLD" "$NEW" || STATUS=$?
+      if [ "$STATUS" -eq 0 ]; then
+        MERGED+="$FILE"$'\n'
+      elif [ "$STATUS" -le 127 ]; then
+        CONFLICTS+="$FILE"$'\n'
+      else
+        MANUAL+="$FILE"$'\n'
+      fi
+    fi
+  done <<< "$SKELETON"
+  report "Added" "$ADDED"
+  report "Updated (no local changes)" "$UPDATED"
+  report "Merged with local changes" "$MERGED"
+  report "Skipped (not in this project)" "$SKIPPED"
+  report "Removed upstream (review the local copy)" "$REMOVED"
+  report "Conflicts (resolve the markers)" "$CONFLICTS"
+  report "Not merged (compare with vendor/$PACKAGE by hand)" "$MANUAL"
+  if [ -n "$CONFLICTS$MANUAL" ]; then
+    fail "Some skeleton files need attention. Fix them, then run: ddev test && ddev check"
+  fi
+fi
 
 banner "Running tests and checks..."
 ddev test
