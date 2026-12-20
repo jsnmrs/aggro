@@ -27,8 +27,7 @@
     "symfony/config": "^8.2",
     "symfony/dependency-injection": "^8.1",
     "symfony/var-exporter": "^8.2",
-    "symfony/yaml": "^8.1",
-    "tatter/patches": "^2.1"
+    "symfony/yaml": "^8.1"
   },
   "autoload-dev": {
     "psr-4": {
