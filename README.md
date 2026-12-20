@@ -120,7 +120,7 @@ Maintenance tasks can be run via CLI using `ddev fire` for local or `ddev tunnel
 
 ### Updating CodeIgniter
 
-Framework code lives in `vendor/` and updates through Composer, but the framework also ships skeleton files (`app/`, `public/`, `env`, `spark`) that are copies in this repo. When a release changes those files, [tatter/patches](https://github.com/tattersoftware/codeigniter4-patches) generates the diff and merges it into the project. The `ddev framework-update` command runs the whole workflow:
+Framework code lives in `vendor/` and updates through Composer, but the framework also ships skeleton files (`app/`, `public/`, `env`, `spark`) that are copies in this repo. When a release changes those files, the changes need a three-way merge into the local copies. The `ddev framework-update` command runs the whole workflow:
 
 ```bash
 ddev framework-update --check   # report the current and latest versions and any skeleton changes, change nothing
@@ -132,17 +132,18 @@ Start from a clean working tree on a feature branch. The command:
 
 1. Reads the installed version from `composer.lock` and the target from Packagist (or the argument)
 2. Prints links to the release changelog and upgrade notes — read them for breaking changes
-3. Compares the two tags on GitHub and lists changed files outside `system/`
-4. Runs `vendor/bin/patch` only when skeleton files changed, then fast-forwards the resulting `tatter/patches` commit onto your branch for review (drop it with `git reset --hard HEAD~1`)
+3. Compares the 2 tags on GitHub and lists the changed skeleton files
+4. Saves the current release's copies of those files from `vendor/` as the merge base
 5. Runs `ddev composer update codeigniter4/framework`
-6. Verifies with `ddev test` and `ddev check`
+6. Merges each changed skeleton file into the local copy with `git merge-file` and reports the result for each file
+7. Verifies with `ddev test` and `ddev check`
 
-It stops before committing. The patcher runs on the host, not in the container — `public/thumbs` is a DDEV bind mount, so the script's `rm -rf public/` always fails inside the container. The patcher never modifies your original branch. If it stops partway (usually a merge conflict), resolve the conflict markers and run `git cherry-pick --continue`, or recover with:
+It stops before committing, so the merged files and the `composer.lock` change stay in your working tree for review. Skeleton files this project doesn't keep, like `env`, are skipped.
+
+If a merge has conflicts, the command lists the files and stops before the tests. Resolve the conflict markers, then run `ddev test` and `ddev check`. To back out of the update instead:
 
 ```bash
-git checkout -f <your-branch>
-git clean -fd
-git branch -D tatter/scratch tatter/patches
+git checkout -- .
 ddev composer install
 ```
 
