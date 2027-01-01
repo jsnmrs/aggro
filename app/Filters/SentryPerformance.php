@@ -66,7 +66,7 @@ class SentryPerformance implements FilterInterface
             $this->transaction->setData($transactionData);
 
             // Set the transaction as the current span
-            SentrySdk::getCurrentHub()->setSpan($this->transaction);
+            SentrySdk::getIsolationScope()->setSpan($this->transaction);
         }
     }
 

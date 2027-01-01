@@ -10,7 +10,7 @@ use Sentry\Breadcrumb;
 use Sentry\Event;
 use Sentry\SentrySdk;
 use Sentry\Severity;
-use Sentry\State\Scope;
+use Sentry\State\IsolationScope;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
 use Throwable;
@@ -35,13 +35,24 @@ class SentryService
             return;
         }
 
-        Sentry\init([
+        Sentry\init($this->options());
+
+        $this->initialized = true;
+        $this->configureScope();
+    }
+
+    /**
+     * Options passed to the Sentry SDK on initialization
+     */
+    protected function options(): array
+    {
+        return [
             'dsn'                => $this->config->dsn,
             'environment'        => $this->config->environment,
             'release'            => $this->config->release,
             'sample_rate'        => $this->config->sampleRate,
             'traces_sample_rate' => $this->config->tracesSampleRate,
-            'send_default_pii'   => $this->config->sendDefaultPii,
+            'data_collection'    => $this->config->dataCollection,
             'max_breadcrumbs'    => $this->config->maxBreadcrumbs,
             'attach_stacktrace'  => $this->config->attachStacktrace,
             'integrations'       => $this->config->integrations,
@@ -49,15 +60,12 @@ class SentryService
                 // Filter out sensitive data if needed
                 return $this->filterSensitiveData($event);
             },
-        ]);
-
-        $this->initialized = true;
-        $this->configureScope();
+        ];
     }
 
     protected function configureScope(): void
     {
-        Sentry\configureScope(static function (Scope $scope): void {
+        Sentry\configureIsolationScope(static function (IsolationScope $scope): void {
             // Add application context
             $scope->setContext('app', [
                 'name'        => 'BMXFeed',
@@ -104,7 +112,7 @@ class SentryService
 
         // Add context if provided
         if (! empty($context)) {
-            Sentry\withScope(static function (Scope $scope) use ($exception, $context): void {
+            Sentry\withIsolationScope(static function (IsolationScope $scope) use ($exception, $context): void {
                 foreach ($context as $key => $value) {
                     // Ensure value is an array as required by Sentry
                     $contextValue = is_array($value) ? $value : ['value' => $value];
@@ -113,7 +121,7 @@ class SentryService
                 Sentry\captureException($exception);
             });
 
-            return SentrySdk::getCurrentHub()->getLastEventId();
+            return SentrySdk::getLastEventId();
         }
 
         return Sentry\captureException($exception);
@@ -137,7 +145,7 @@ class SentryService
 
         // Add context if provided
         if (! empty($context)) {
-            Sentry\withScope(static function (Scope $scope) use ($message, $severityLevel, $context): void {
+            Sentry\withIsolationScope(static function (IsolationScope $scope) use ($message, $severityLevel, $context): void {
                 foreach ($context as $key => $value) {
                     // Ensure value is an array as required by Sentry
                     $contextValue = is_array($value) ? $value : ['value' => $value];
@@ -146,7 +154,7 @@ class SentryService
                 Sentry\captureMessage($message, $severityLevel);
             });
 
-            return SentrySdk::getCurrentHub()->getLastEventId();
+            return SentrySdk::getLastEventId();
         }
 
         return Sentry\captureMessage($message, $severityLevel);
@@ -222,10 +230,7 @@ class SentryService
     public function flush(?int $timeout = null): void
     {
         if ($this->initialized) {
-            $client = SentrySdk::getCurrentHub()->getClient();
-            if ($client !== null) {
-                $client->flush($timeout);
-            }
+            SentrySdk::getClient()->flush($timeout);
         }
     }
 }

@@ -4,6 +4,13 @@ namespace Tests\Unit;
 
 use App\Libraries\SentryService;
 use Exception;
+use Sentry;
+use Sentry\Event;
+use Sentry\SentrySdk;
+use Sentry\Tracing\Transaction;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
 use Tests\Support\DatabaseTestCase;
 
 /**
@@ -19,20 +26,132 @@ final class SentryServiceTest extends DatabaseTestCase
         $this->service = new SentryService();
     }
 
+    protected function tearDown(): void
+    {
+        // Return the SDK to its uninitialized state so events never leak between tests
+        SentrySdk::init();
+        SentrySdk::getGlobalScope()->clear();
+
+        parent::tearDown();
+    }
+
+    /**
+     * Initializes the SDK with the service's own options and a transport that
+     * records events instead of sending them, then marks the service as
+     * initialized. The service never initializes itself in the testing environment.
+     *
+     * @return object{events: list<Event>}
+     */
+    private function initializeSdk(): object
+    {
+        $transport = new class () implements TransportInterface {
+            /**
+             * @var list<Event>
+             */
+            public array $events = [];
+
+            public function send(Event $event): Result
+            {
+                $this->events[] = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
+
+        $config                   = config('Sentry');
+        $config->dsn              = 'https://public@example.com/1';
+        $config->sampleRate       = 1.0;
+        $config->tracesSampleRate = 1.0;
+
+        $this->service = new SentryService();
+
+        $options              = $this->getPrivateMethodInvoker($this->service, 'options')();
+        $options['transport'] = $transport;
+        // Default integrations register global error handlers that outlive the test
+        $options['default_integrations'] = false;
+        Sentry\init($options);
+
+        $this->setPrivateProperty($this->service, 'initialized', true);
+        $this->getPrivateMethodInvoker($this->service, 'configureScope')();
+
+        return $transport;
+    }
+
+    public function testOptionsRestrictDataCollection(): void
+    {
+        $options = $this->getPrivateMethodInvoker($this->service, 'options')();
+
+        $this->assertArrayNotHasKey('send_default_pii', $options);
+        $this->assertSame([
+            'user_info'           => false,
+            'cookies'             => ['mode' => 'off'],
+            'http_bodies'         => ['incomingRequest'],
+            'gen_ai'              => ['inputs' => false, 'outputs' => false],
+            'database_query_data' => false,
+            'queues'              => false,
+        ], $options['data_collection']);
+    }
+
+    public function testSdkAppliesRestrictedDataCollection(): void
+    {
+        $this->initializeSdk();
+
+        $dataCollection = SentrySdk::getClient()->getOptions()->getDataCollection();
+
+        $this->assertFalse($dataCollection->shouldCollectUserInfo());
+        $this->assertSame('off', $dataCollection->getCookies()->getMode());
+        $this->assertFalse($dataCollection->shouldCollectDatabaseQueryData());
+        $this->assertFalse($dataCollection->shouldCollectQueues());
+        $this->assertSame(['inputs' => false, 'outputs' => false], $dataCollection->getGenAi());
+    }
+
+    public function testConfigHasNoSendDefaultPiiSetting(): void
+    {
+        $this->assertFalse(property_exists(config('Sentry'), 'sendDefaultPii'));
+    }
+
+    public function testInitializedScopeAddsAppContext(): void
+    {
+        $transport = $this->initializeSdk();
+
+        $this->service->captureMessage('Test message', 'error');
+
+        $this->assertCount(1, $transport->events);
+        $contexts = $transport->events[0]->getContexts();
+        $this->assertSame('BMXFeed', $contexts['app']['name']);
+        $this->assertArrayHasKey('request', $contexts);
+    }
+
     public function testCaptureExceptionReturnsSentryId(): void
     {
-        // Skip test that requires Sentry configuration and network access
-        $this->markTestSkipped('Method requires Sentry DSN and network access');
+        $transport = $this->initializeSdk();
 
-        // This would test capturing exceptions with Sentry
+        $result = $this->service->captureException(new Exception('Test exception'));
+
+        $this->assertCount(1, $transport->events);
+        $this->assertSame((string) $transport->events[0]->getId(), $result);
     }
 
     public function testCaptureExceptionWithContext(): void
     {
-        // Skip test that requires Sentry configuration
-        $this->markTestSkipped('Method requires Sentry DSN and network access');
+        $transport = $this->initializeSdk();
 
-        // This would test exception capture with additional context
+        $result = $this->service->captureException(new Exception('Test exception'), [
+            'feed'  => ['id' => 7],
+            'stage' => 'fetch',
+        ]);
+
+        $this->assertCount(1, $transport->events);
+        $this->assertSame((string) $transport->events[0]->getId(), $result);
+
+        $contexts = $transport->events[0]->getContexts();
+        $this->assertSame(['id' => 7], $contexts['feed']);
+        $this->assertSame(['value' => 'fetch'], $contexts['stage']);
     }
 
     public function testCaptureExceptionReturnsNullWhenNotInitialized(): void
@@ -47,10 +166,17 @@ final class SentryServiceTest extends DatabaseTestCase
 
     public function testCaptureMessage(): void
     {
-        // Skip test that requires Sentry configuration
-        $this->markTestSkipped('Method requires Sentry DSN and network access');
+        $transport = $this->initializeSdk();
 
-        // This would test message capture functionality
+        $withoutContext = $this->service->captureMessage('Plain message', 'warning');
+        $withContext    = $this->service->captureMessage('Message with context', 'error', ['stage' => 'fetch']);
+
+        $this->assertCount(2, $transport->events);
+        $this->assertSame((string) $transport->events[0]->getId(), $withoutContext);
+        $this->assertSame((string) $transport->events[1]->getId(), $withContext);
+        $this->assertSame('Message with context', $transport->events[1]->getMessage());
+        $this->assertSame(['value' => 'fetch'], $transport->events[1]->getContexts()['stage']);
+        $this->assertArrayNotHasKey('stage', $transport->events[0]->getContexts());
     }
 
     public function testCaptureMessageWithDifferentLevels(): void
@@ -72,10 +198,16 @@ final class SentryServiceTest extends DatabaseTestCase
 
     public function testAddBreadcrumb(): void
     {
-        // Skip test that requires Sentry configuration
-        $this->markTestSkipped('Method requires Sentry DSN and network access');
+        $transport = $this->initializeSdk();
 
-        // This would test breadcrumb functionality
+        $this->service->addBreadcrumb('Test breadcrumb', 'test', ['key' => 'value']);
+        $this->service->captureMessage('Test message', 'error');
+
+        $breadcrumbs = $transport->events[0]->getBreadcrumbs();
+        $this->assertCount(1, $breadcrumbs);
+        $this->assertSame('Test breadcrumb', $breadcrumbs[0]->getMessage());
+        $this->assertSame('test', $breadcrumbs[0]->getCategory());
+        $this->assertSame(['key' => 'value'], $breadcrumbs[0]->getMetadata());
     }
 
     public function testAddBreadcrumbHandlesUninitializedState(): void
@@ -88,10 +220,13 @@ final class SentryServiceTest extends DatabaseTestCase
 
     public function testStartTransaction(): void
     {
-        // Skip test that requires Sentry configuration
-        $this->markTestSkipped('Method requires Sentry DSN and network access');
+        $this->initializeSdk();
 
-        // This would test transaction start functionality
+        $result = $this->service->startTransaction('test-transaction', 'http.server');
+
+        $this->assertInstanceOf(Transaction::class, $result);
+        $this->assertSame('test-transaction', $result->getName());
+        $this->assertSame('http.server', $result->getOp());
     }
 
     public function testStartTransactionReturnsNullWhenNotInitialized(): void
@@ -105,10 +240,12 @@ final class SentryServiceTest extends DatabaseTestCase
 
     public function testFlush(): void
     {
-        // Skip test that requires Sentry configuration
-        $this->markTestSkipped('Method requires Sentry DSN and network access');
+        // flush must not throw when Sentry is initialized
+        $this->expectNotToPerformAssertions();
 
-        // This would test flushing functionality
+        $this->initializeSdk();
+
+        $this->service->flush(2);
     }
 
     public function testFlushHandlesUninitializedState(): void
