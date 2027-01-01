@@ -37,9 +37,18 @@ class Sentry extends BaseConfig
     public float $tracesSampleRate = 0.1;
 
     /**
-     * Send default personally identifiable information
+     * Data the SDK collects automatically. User info, cookies, response
+     * bodies, database queries, queue data, and generative AI inputs and
+     * outputs are turned off. Categories not listed keep the SDK defaults.
      */
-    public bool $sendDefaultPii = false;
+    public array $dataCollection = [
+        'user_info'           => false,
+        'cookies'             => ['mode' => 'off'],
+        'http_bodies'         => ['incomingRequest'],
+        'gen_ai'              => ['inputs' => false, 'outputs' => false],
+        'database_query_data' => false,
+        'queues'              => false,
+    ];
 
     /**
      * Additional integrations
@@ -74,7 +83,6 @@ class Sentry extends BaseConfig
 
         $this->sampleRate       = (float) env('SENTRY_SAMPLE_RATE', $this->sampleRate);
         $this->tracesSampleRate = (float) env('SENTRY_TRACES_SAMPLE_RATE', $this->tracesSampleRate);
-        $this->sendDefaultPii   = (bool) env('SENTRY_SEND_DEFAULT_PII', $this->sendDefaultPii);
     }
 
     /**

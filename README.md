@@ -165,7 +165,6 @@ Copy `.env-sample` to `.env` for your local environment. Key configurations:
 - `SENTRY_RELEASE` — application release version
 - `SENTRY_SAMPLE_RATE` — error sampling rate (0.0 to 1.0)
 - `SENTRY_TRACES_SAMPLE_RATE` — performance monitoring sample rate
-- `SENTRY_SEND_DEFAULT_PII` — whether to send personally identifiable information
 
 ### Storage configuration
 

@@ -7,7 +7,7 @@
   "require": {
     "php": "^8.4",
     "codeigniter4/framework": "^4.7",
-    "sentry/sentry": "^4.39",
+    "sentry/sentry": "^5.0",
     "simplepie/simplepie": "^1.9"
   },
   "require-dev": {
